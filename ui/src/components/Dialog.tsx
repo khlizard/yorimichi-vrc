@@ -254,7 +254,7 @@ export function DialogProvider({ children }: { children: ReactNode }) {
           <div className="modal-title" id="modal-title">
             {choice.opts.title}
           </div>
-          <div className="modal-body" id="modal-body">
+          <div className="modal-body selectable" id="modal-body">
             {choice.opts.message}
           </div>
           <div className="modal-footer">
@@ -285,7 +285,7 @@ export function DialogProvider({ children }: { children: ReactNode }) {
             <div className="modal-title" id="modal-title">
               Yorimichi
             </div>
-            <div className="modal-body" id="modal-body">
+            <div className="modal-body selectable" id="modal-body">
               {current}
             </div>
             <div className="modal-footer">

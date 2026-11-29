@@ -80,6 +80,20 @@ body {
   color: var(--fg);
   background: var(--bg);
   overflow: hidden;
+  /* Behave like an app, not a web page: no text selection or I-beam by default. */
+  user-select: none;
+  cursor: default;
+}
+
+.selectable,
+input,
+textarea,
+[contenteditable="true"] {
+  user-select: text;
+}
+
+.selectable {
+  cursor: text;
 }
 
 button,

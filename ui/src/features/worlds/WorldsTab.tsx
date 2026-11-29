@@ -281,7 +281,7 @@ export const WorldsTab = forwardRef<WorldsHandle, { active: boolean }>(function 
         {sel && (
           <>
             <div className="wd-titlebar">
-              <h2 className="wd-title">{sel.name}</h2>
+              <h2 className="wd-title selectable">{sel.name}</h2>
               <StarButton active={sel.favorite} disabled={favBusy} onToggle={() => void toggleFavorite()} />
             </div>
             <div className="wd-row">
@@ -291,7 +291,7 @@ export const WorldsTab = forwardRef<WorldsHandle, { active: boolean }>(function 
                 </button>
               )}
             </div>
-            <dl className="wd-stats">
+            <dl className="wd-stats selectable">
               <div>
                 <dt>初めて行った日</dt>
                 <dd>{sel.firstVisit?.slice(0, 10) ?? "-"}</dd>

@@ -134,7 +134,7 @@ export function PlayerProfilePanel({ profile, allTags, onChanged }: Props) {
   return (
     <section className="pp" aria-label="プレイヤーの情報">
       <div className="pp-head">
-        <h2 className="pp-name">{profile.displayName}</h2>
+        <h2 className="pp-name selectable">{profile.displayName}</h2>
         <button
           type="button"
           onClick={() => openUserPage(profile.userId).catch((e) => showError(errText(e)))}
@@ -143,7 +143,7 @@ export function PlayerProfilePanel({ profile, allTags, onChanged }: Props) {
           VRChat のユーザーページ
         </button>
       </div>
-      <div className="pp-facts">{factsLine(profile)}</div>
+      <div className="pp-facts selectable">{factsLine(profile)}</div>
 
       <div className="pp-row">
         <label className="pp-label" htmlFor="pp-memo">

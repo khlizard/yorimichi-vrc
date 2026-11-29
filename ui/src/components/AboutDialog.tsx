@@ -63,7 +63,7 @@ export function AboutDialog({ close }: { close: () => void }) {
       <div className="modal-body about-body">
         <div>
           <div className="about-name">Yorimichi for VRChat</div>
-          <div>バージョン {info?.version ?? "-"}</div>
+          <div className="selectable">バージョン {info?.version ?? "-"}</div>
         </div>
         <p className="about-note">
           VRChat の非公式ツールです。VRChat Inc. とは関係ありません。
