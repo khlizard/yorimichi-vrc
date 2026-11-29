@@ -24,6 +24,7 @@ VRChat の非公式ツールです。VRChat Inc. とは関係ありません。
 ## 必要なもの
 
 - Windows 10 / 11
+- Microsoft Edge WebView2 ランタイム (Windows 11 には入っています。無ければインストーラーが入れます)
 - VRChat (PC 版) のログと写真
 
 ## インストール

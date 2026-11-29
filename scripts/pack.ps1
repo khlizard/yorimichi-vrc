@@ -39,6 +39,7 @@ vpk pack `
     --packTitle "Yorimichi for VRChat" `
     --packAuthors khlizard `
     --runtime win-x64 `
+    --framework webview2 `
     --packDir $stage `
     --mainExe yorimichi.exe `
     --icon (Join-Path $root 'src-tauri\icons\icon.ico') `
