@@ -12,7 +12,7 @@ import { useDialog } from "../../components/Dialog";
 import { Splitter } from "../../components/Splitter";
 import { SearchInput } from "../../components/SearchInput";
 import { useLatest } from "../../components/hooks";
-import { errText, nullIfAll, type TabHandle } from "../../components/util";
+import { errText, isImeKey, nullIfAll, type TabHandle } from "../../components/util";
 import { useNav } from "../../nav";
 
 const INITIAL_KINDS = [ALL, "invite", "requestInvite", "friendRequest", "boop", "message"];
@@ -94,7 +94,7 @@ export function NotificationsTab({
             void search();
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter") void search();
+            if (e.key === "Enter" && !e.repeat && !isImeKey(e)) void search();
           }}
         />
         <select

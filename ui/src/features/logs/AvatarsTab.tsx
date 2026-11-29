@@ -4,7 +4,7 @@ import { DataGrid, type Column } from "../../components/DataGrid";
 import { useDialog } from "../../components/Dialog";
 import { SearchInput } from "../../components/SearchInput";
 import { useLatest } from "../../components/hooks";
-import { errText, fmtMb, numText, type TabHandle } from "../../components/util";
+import { errText, fmtMb, isImeKey, numText, type TabHandle } from "../../components/util";
 import { useNav } from "../../nav";
 
 const columns: Column<AvatarRow>[] = [
@@ -60,7 +60,7 @@ export function AvatarsTab({
             void search();
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter") void search();
+            if (e.key === "Enter" && !e.repeat && !isImeKey(e)) void search();
           }}
         />
         <button onClick={() => void search()}>検索</button>

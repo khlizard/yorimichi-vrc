@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useDialog } from "../../components/Dialog";
-import { errText } from "../../components/util";
+import { errText, isImeKey } from "../../components/util";
 import {
   createTag,
   deleteTag,
@@ -159,7 +159,7 @@ export function PlayerProfilePanel({ profile, allTags, onChanged }: Props) {
               setMemoNote(false);
             }}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              if (e.key === "Enter" && !e.repeat && !isImeKey(e)) {
                 e.preventDefault();
                 if (memo !== savedMemo && !busy) void saveMemo();
               }
@@ -199,7 +199,7 @@ export function PlayerProfilePanel({ profile, allTags, onChanged }: Props) {
               role="group"
               aria-label="タグの編集"
               onKeyDown={(e) => {
-                if (e.key === "Escape") {
+                if (e.key === "Escape" && !isImeKey(e)) {
                   e.stopPropagation();
                   setEditing(false);
                   editBtn.current?.focus();
@@ -234,7 +234,7 @@ export function PlayerProfilePanel({ profile, allTags, onChanged }: Props) {
                   maxLength={40}
                   onChange={(e) => setNewName(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                    if (e.key === "Enter" && !e.repeat && !isImeKey(e)) {
                       e.preventDefault();
                       void addTag();
                     }

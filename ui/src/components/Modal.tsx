@@ -1,4 +1,5 @@
 import { useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { isImeKey } from "./util";
 
 /**
  * Keep Tab inside the element the key event is attached to. `selector` picks what counts as
@@ -81,7 +82,7 @@ export function Modal(p: ModalProps) {
         onKeyDown={(e) => {
           if (p.stopKeys) e.stopPropagation();
           if (p.tabSelector) trapTab(e, p.tabSelector);
-          if (p.onEscape && e.key === "Escape") {
+          if (p.onEscape && e.key === "Escape" && !isImeKey(e)) {
             e.preventDefault();
             p.onEscape();
           }

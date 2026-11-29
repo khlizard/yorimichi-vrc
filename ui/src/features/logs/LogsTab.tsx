@@ -4,7 +4,7 @@ import { DataGrid, type Column } from "../../components/DataGrid";
 import { useDialog } from "../../components/Dialog";
 import { SearchInput } from "../../components/SearchInput";
 import { useLatest } from "../../components/hooks";
-import { errText, nullIfAll, type TabHandle } from "../../components/util";
+import { errText, isImeKey, nullIfAll, type TabHandle } from "../../components/util";
 import { useNav } from "../../nav";
 
 const LEVELS = [ALL, "Debug", "Warning"];
@@ -100,7 +100,7 @@ export function LogsTab({
             search();
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter") search();
+            if (e.key === "Enter" && !e.repeat && !isImeKey(e)) search();
           }}
         />
         <select

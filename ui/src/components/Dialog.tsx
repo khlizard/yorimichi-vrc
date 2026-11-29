@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { Modal } from "./Modal";
+import { isImeKey } from "./util";
 
 export interface ChooseButton {
   id: string;
@@ -95,7 +96,7 @@ function PromptDialog({ opts, done }: { opts: PromptOptions; done: (v: string | 
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && e.ctrlKey && !e.nativeEvent.isComposing) {
+              if (e.key === "Enter" && e.ctrlKey && !e.repeat && !isImeKey(e)) {
                 e.preventDefault();
                 ok();
               }
@@ -110,7 +111,7 @@ function PromptDialog({ opts, done }: { opts: PromptOptions; done: (v: string | 
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               // The Enter that commits an IME composition must not confirm the dialog.
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              if (e.key === "Enter" && !e.repeat && !isImeKey(e)) {
                 e.preventDefault();
                 ok();
               }

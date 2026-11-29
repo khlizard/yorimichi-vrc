@@ -6,7 +6,7 @@ import { Splitter } from "../../components/Splitter";
 import { VirtualList, type ListHandle } from "../../components/VirtualList";
 import { StarButton, StarIcon } from "../../components/Star";
 import { useLatest } from "../../components/hooks";
-import { errText, nullIfBlank, type TabHandle } from "../../components/util";
+import { errText, isImeKey, nullIfBlank, type TabHandle } from "../../components/util";
 import { openWorldPage, setWorldNote, worlds as fetchWorlds, type WorldRow, type WorldSort } from "../../libraryApi";
 import { useNav } from "../../nav";
 import { Lightbox } from "../photos/Lightbox";
@@ -337,7 +337,7 @@ export const WorldsTab = forwardRef<WorldsHandle, { active: boolean }>(function 
                 value={memo}
                 onChange={(e) => edit({ memo: e.target.value })}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  if (e.key === "Enter" && !e.repeat && !isImeKey(e)) {
                     e.preventDefault();
                     void save();
                   }

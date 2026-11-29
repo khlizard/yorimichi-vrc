@@ -4,7 +4,7 @@ import { useDialog } from "../../components/Dialog";
 import { UrlGrid } from "../../components/UrlGrid";
 import { SearchInput } from "../../components/SearchInput";
 import { useLatest } from "../../components/hooks";
-import { errText, nullIfAll, type TabHandle } from "../../components/util";
+import { errText, isImeKey, nullIfAll, type TabHandle } from "../../components/util";
 import { useNav } from "../../nav";
 
 const KINDS = [ALL, "video", "string", "image"];
@@ -59,7 +59,7 @@ export function UrlsTab({
             void search();
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter") void search();
+            if (e.key === "Enter" && !e.repeat && !isImeKey(e)) void search();
           }}
         />
         <select

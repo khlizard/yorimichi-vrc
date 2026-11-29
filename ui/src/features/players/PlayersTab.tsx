@@ -12,7 +12,7 @@ import { useDialog } from "../../components/Dialog";
 import { Splitter } from "../../components/Splitter";
 import { VirtualList } from "../../components/VirtualList";
 import { useLatest } from "../../components/hooks";
-import { errText, fmtMb, type TabHandle } from "../../components/util";
+import { errText, fmtMb, isImeKey, type TabHandle } from "../../components/util";
 import { playerMarks, playerProfile, playersByTag, listTags, type PlayerMark, type PlayerProfile, type TagCount } from "../../libraryApi";
 import { SearchInput } from "../../components/SearchInput";
 import { PlayerProfilePanel } from "./PlayerProfilePanel";
@@ -252,7 +252,7 @@ export function PlayersTab({
               search();
             }}
             onKeyDown={(e) => {
-              if (e.key === "Enter") search();
+              if (e.key === "Enter" && !e.repeat && !isImeKey(e)) search();
             }}
           />
           <button onClick={search}>検索</button>

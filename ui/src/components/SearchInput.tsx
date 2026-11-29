@@ -1,4 +1,5 @@
 import { forwardRef, useImperativeHandle, useRef, type InputHTMLAttributes } from "react";
+import { isImeKey } from "./util";
 
 type Props = Omit<InputHTMLAttributes<HTMLInputElement>, "type" | "value"> & {
   value: string;
@@ -22,7 +23,7 @@ export const SearchInput = forwardRef<HTMLInputElement, Props>(function SearchIn
         value={value}
         onKeyDown={(e) => {
           onKeyDown?.(e);
-          if (e.key === "Escape" && value !== "") {
+          if (e.key === "Escape" && value !== "" && !isImeKey(e)) {
             e.stopPropagation();
             onClear();
           }

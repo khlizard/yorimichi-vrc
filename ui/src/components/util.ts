@@ -1,3 +1,15 @@
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+
+/**
+ * True for a key that belongs to an IME composition (the Enter that commits it, the Esc that
+ * cancels it), which the app must not act on. WebView2 may report `isComposing` false on the
+ * committing press, so keyCode 229 is checked too.
+ */
+export function isImeKey(e: KeyboardEvent | ReactKeyboardEvent): boolean {
+  const native = "nativeEvent" in e ? e.nativeEvent : e;
+  return native.isComposing || native.keyCode === 229;
+}
+
 export function errText(e: unknown): string {
   if (typeof e === "string") return e;
   if (e instanceof Error) return e.message;
