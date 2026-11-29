@@ -12,6 +12,7 @@ mod photos;
 mod settings;
 pub mod shell_thumb;
 mod update;
+mod window;
 
 use std::sync::atomic::Ordering;
 
@@ -154,19 +155,27 @@ pub fn run() {
             }
             app::update_title(&handle);
 
-            if let Some(window) = handle.get_webview_window("main") {
-                window.set_menu(menu::build_window_menu(&handle)?)?;
-            }
+            // Created here rather than in tauri.conf.json, to show it only once its page has loaded
+            // and to keep the page from leaving the app (window.rs).
+            let tray_start = std::env::args().any(|a| a.eq_ignore_ascii_case("--tray"));
+            let main = window::create(
+                &handle,
+                window::Spec {
+                    label: "main",
+                    url: "index.html",
+                    title: "Yorimichi",
+                    size: (1200.0, 750.0),
+                    min_size: None,
+                    show: !tray_start,
+                },
+            )?;
+            main.set_menu(menu::build_window_menu(&handle)?)?;
             menu::build_tray(&handle)?;
             app::apply_theme(&handle);
             // Global listener: receives both window-menu and tray-menu events (tray registers none itself, to avoid double handling).
             handle.on_menu_event(|app, event| menu::handle_menu(app, event.id().as_ref()));
 
             app::restart_timer(&handle);
-
-            if !std::env::args().any(|a| a.eq_ignore_ascii_case("--tray")) {
-                app::show_main(&handle);
-            }
 
             // Refresh the registered exe path (move / update) when autostart is enabled. Only the
             // installed build does this, so a dev run does not point the entry at its own exe.

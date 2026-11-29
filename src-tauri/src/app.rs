@@ -3,14 +3,14 @@
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use chrono::Local;
 use rusqlite::Connection;
 use serde::Serialize;
 use tauri::menu::CheckMenuItem;
-use tauri::{AppHandle, Emitter, Manager, Theme, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, Theme};
 use tauri_plugin_dialog::DialogExt;
 use yorimichi_core::data::db;
 use yorimichi_core::data::import::ImportService;
@@ -23,6 +23,12 @@ use crate::photos::{self, PhotosChanged};
 use crate::settings::{settings_dir, Settings, ThemeSetting};
 
 const PRUNE_INTERVAL: Duration = Duration::from_secs(3600);
+
+/// Locks `m`, carrying on with the data when another thread panicked while holding it: one
+/// failed command must not make every later one fail too.
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 pub struct AppState {
     pub settings: Mutex<Settings>,
@@ -226,7 +232,7 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
-fn native_theme(t: ThemeSetting) -> Option<Theme> {
+pub(crate) fn native_theme(t: ThemeSetting) -> Option<Theme> {
     match t {
         ThemeSetting::Auto => None,
         ThemeSetting::Light => Some(Theme::Light),
@@ -278,15 +284,17 @@ pub fn open_settings(app: &AppHandle) {
         let _ = w.set_focus();
         return;
     }
-    let theme = native_theme(app.state::<AppState>().settings.lock().unwrap().theme);
-    let built = WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("index.html?window=settings".into()))
-        .title("設定 — Yorimichi")
-        .theme(theme)
-        .inner_size(760.0, 780.0)
-        .min_inner_size(560.0, 480.0)
-        .resizable(true)
-        .center()
-        .build();
+    let built = crate::window::create(
+        app,
+        crate::window::Spec {
+            label: "settings",
+            url: "index.html?window=settings",
+            title: "設定 — Yorimichi",
+            size: (760.0, 780.0),
+            min_size: Some((560.0, 480.0)),
+            show: true,
+        },
+    );
     if let Ok(w) = built {
         let _ = w.remove_menu();
     }
