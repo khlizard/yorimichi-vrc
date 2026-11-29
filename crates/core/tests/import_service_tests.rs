@@ -1,7 +1,7 @@
 mod common;
 
 use common::{d, dt, log, Fixture, P};
-use yorimichi_core::data::{ImportService, QueryService};
+use yorimichi_core::data::{db, ImportService, QueryService};
 use yorimichi_core::parsing::{noise, ParseOptions};
 
 fn sample_log(with_second_player: bool) -> String {
@@ -313,6 +313,16 @@ fn backfill_recovers_avatar_switches_from_raw_events() {
     fx.conn.execute("DELETE FROM avatar_events", []).unwrap();
     assert_eq!(svc.backfill_avatar_events_from_raw_events().unwrap(), 3);
     assert_eq!(svc.backfill_avatar_events_from_raw_events().unwrap(), 0); // idempotent
+
+    // Opening a version-2 database runs the backfill once.
+    fx.conn.execute("DELETE FROM avatar_events", []).unwrap();
+    fx.conn.pragma_update(None, "user_version", 2).unwrap();
+    db::ensure_created(&fx.conn).unwrap();
+    assert_eq!(fx.count("SELECT count(*) FROM avatar_events"), 3);
+    fx.conn.execute("DELETE FROM avatar_events", []).unwrap();
+    db::ensure_created(&fx.conn).unwrap();
+    assert_eq!(fx.count("SELECT count(*) FROM avatar_events"), 0);
+    svc.backfill_avatar_events_from_raw_events().unwrap();
 
     let mut stmt = fx
         .conn

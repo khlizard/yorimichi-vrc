@@ -44,6 +44,11 @@ pub fn ensure_created(conn: &Connection) -> Result<()> {
             // Photo times chosen before the XMP / file-name disagreement rule.
             crate::photos::retime_xmp_rows(&tx)?;
         }
+        if version < 3 {
+            // Avatar switches that builds from before avatar tracking left only in raw_events.
+            // This scans all of raw_events, so it runs once here instead of on every start.
+            crate::data::import::ImportService::new(&tx).backfill_avatar_events_from_raw_events()?;
+        }
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
     }
@@ -52,7 +57,8 @@ pub fn ensure_created(conn: &Connection) -> Result<()> {
 
 /// Current schema version written to `PRAGMA user_version` (0 = databases from before 0.2.0).
 /// 2: photo times re-chosen where the XMP date is far from the file-name date.
-pub const SCHEMA_VERSION: i64 = 2;
+/// 3: avatar switches recovered from raw_events.
+pub const SCHEMA_VERSION: i64 = 3;
 
 pub fn schema_version(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row("PRAGMA user_version;", [], |r| r.get::<_, i64>(0))?)

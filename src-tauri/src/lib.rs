@@ -148,16 +148,9 @@ pub fn run() {
                 handle.dialog().message(msg).title("Yorimichi").kind(MessageDialogKind::Warning).show(|_| {});
             }
 
+            // Opening also runs the one-time data fixes (db::ensure_created).
             if let Err(e) = app::reopen_query_db(&handle) {
                 app::set_status(&handle, format!("データベースを開けません: {e}"));
-            } else {
-                // Recover avatar switches still present in raw_events.
-                let st = handle.state::<AppState>();
-                let guard = st.query.lock().unwrap();
-                if let Some(conn) = guard.as_ref() {
-                    let _ = yorimichi_core::data::import::ImportService::new(conn)
-                        .backfill_avatar_events_from_raw_events();
-                }
             }
             app::update_title(&handle);
 
