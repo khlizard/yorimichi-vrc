@@ -22,6 +22,11 @@ fn with_query<T>(
     app::with_query_conn(state, |conn| f(&QueryService::new(conn)))
 }
 
+/// Rows a page may ask for. A negative LIMIT would mean "no limit" to SQLite.
+fn page_limit(limit: i64) -> i64 {
+    limit.clamp(1, 1000)
+}
+
 #[tauri::command]
 pub async fn recent_players(
     state: State<'_, AppState>,
@@ -31,7 +36,7 @@ pub async fn recent_players(
     limit: i64,
 ) -> CmdResult<Vec<PlayerHit>> {
     let (from, to) = (parse_date(from)?, parse_date(to)?);
-    with_query(&state, |q| q.get_recent_players(from, to, offset, limit))
+    with_query(&state, |q| q.get_recent_players(from, to, offset.max(0), page_limit(limit)))
 }
 
 #[tauri::command]
@@ -41,7 +46,7 @@ pub async fn search_players(
     offset: i64,
     limit: i64,
 ) -> CmdResult<Vec<PlayerHit>> {
-    with_query(&state, |q| q.search_players(&term, offset, limit))
+    with_query(&state, |q| q.search_players(&term, offset.max(0), page_limit(limit)))
 }
 
 #[tauri::command]
@@ -104,7 +109,7 @@ pub async fn search_raw_events(
     let (from, to) = (parse_date(from)?, parse_date(to)?);
     let level = filter_opt(level);
     let before = keyset(before_time, before_id);
-    with_query(&state, |q| q.search_raw_events(&term, level.as_deref(), from, to, before, limit))
+    with_query(&state, |q| q.search_raw_events(&term, level.as_deref(), from, to, before, page_limit(limit)))
 }
 
 #[tauri::command]
