@@ -6,7 +6,7 @@ use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use yorimichi_core::data::photo_query::{DayCount, PhotoDetail, PhotoFilter, PhotoRow, PhotoService};
 
-use crate::app::{self, AppState};
+use crate::app::{self, AppState, lock};
 use crate::commands::{keyset, parse_date, write_clipboard, CmdResult};
 
 fn with_photos<T>(
@@ -66,7 +66,7 @@ pub async fn photo_days(
         favorite_only,
         ..Default::default()
     };
-    let hour = state.settings.lock().unwrap().day_start_hour;
+    let hour = lock(&state.settings).day_start_hour;
     with_photos(&state, |p| p.photo_days(&filter, hour))
 }
 

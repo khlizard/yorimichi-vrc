@@ -55,10 +55,16 @@ pub struct AppState {
     pub theme_items: Mutex<Vec<(ThemeSetting, CheckMenuItem<tauri::Wry>)>>,
     /// Asks a running metadata write/remove batch to stop after the current file.
     pub metadata_cancel: AtomicBool,
+    /// Held across a whole settings change (see [`update_settings`]), so two changes made at
+    /// once cannot overwrite each other.
+    pub settings_save: Mutex<()>,
+    /// False when the settings file existed but could not be read (locked, no access): saving
+    /// would replace what the user had with the defaults, so this session does not save.
+    pub settings_writable: AtomicBool,
 }
 
 impl AppState {
-    pub fn new(settings: Settings) -> Self {
+    pub fn new(settings: Settings, settings_writable: bool) -> Self {
         Self {
             settings: Mutex::new(settings),
             query: Mutex::new(None),
@@ -76,6 +82,8 @@ impl AppState {
             shell_thumb_disabled: AtomicBool::new(false),
             theme_items: Mutex::new(Vec::new()),
             metadata_cancel: AtomicBool::new(false),
+            settings_save: Mutex::new(()),
+            settings_writable: AtomicBool::new(settings_writable),
         }
     }
 }
@@ -99,17 +107,38 @@ struct ImportFinished {
     automatic: bool,
 }
 
+/// Changes the settings: `f` edits a copy, the copy is written outside the settings lock, and
+/// only a saved copy replaces the settings in memory, so memory and file never disagree.
+/// Returns the new settings.
+pub fn update_settings(app: &AppHandle, f: impl FnOnce(&mut Settings)) -> Result<Settings, String> {
+    let st = app.state::<AppState>();
+    let _one_at_a_time = lock(&st.settings_save);
+    if !st.settings_writable.load(Ordering::SeqCst) {
+        return Err("設定ファイルを読めなかったため、この起動中は設定を保存しません。".into());
+    }
+    let mut next = lock(&st.settings).clone();
+    f(&mut next);
+    next.save()?;
+    *lock(&st.settings) = next.clone();
+    Ok(next)
+}
+
 /// Shown when a query command runs while the database could not be opened.
 const NO_DB: &str = "データベースを開けません。設定の DB パスを確認してください。";
 
 /// Locks the query connection and runs `f` on it; the error text is the user-facing one.
+///
+/// The commands are async, so this runs on a runtime worker: `block_in_place` lets the runtime
+/// move its other tasks (photo requests, timers) elsewhere while the query and the lock wait.
 pub fn with_query_conn<T>(
     state: &AppState,
     f: impl FnOnce(&Connection) -> yorimichi_core::Result<T>,
 ) -> Result<T, String> {
-    let guard = state.query.lock().unwrap();
-    let conn = guard.as_ref().ok_or_else(|| NO_DB.to_string())?;
-    f(conn).map_err(|e| user_message(&e))
+    blocking(|| {
+        let guard = lock(&state.query);
+        let conn = guard.as_ref().ok_or_else(|| NO_DB.to_string())?;
+        f(conn).map_err(|e| user_message(&e))
+    })
 }
 
 /// Like [`with_query_conn`] on the connection kept for photo lookups (thumbnails, the context
@@ -118,9 +147,20 @@ pub fn with_photo_conn<T>(
     state: &AppState,
     f: impl FnOnce(&Connection) -> yorimichi_core::Result<T>,
 ) -> Result<T, String> {
-    let guard = state.photo_query.lock().unwrap();
-    let conn = guard.as_ref().ok_or_else(|| NO_DB.to_string())?;
-    f(conn).map_err(|e| user_message(&e))
+    blocking(|| {
+        let guard = lock(&state.photo_query);
+        let conn = guard.as_ref().ok_or_else(|| NO_DB.to_string())?;
+        f(conn).map_err(|e| user_message(&e))
+    })
+}
+
+/// Runs blocking work on the current thread, telling a multi-thread runtime to hand its other
+/// tasks to other workers first. Outside such a runtime (tests) it simply runs `f`.
+fn blocking<T>(f: impl FnOnce() -> T) -> T {
+    match tokio::runtime::Handle::try_current() {
+        Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => tokio::task::block_in_place(f),
+        _ => f(),
+    }
 }
 
 /// Collapses the result of `spawn_blocking(|| -> Result<T, String>)`: a task that panicked or was
@@ -139,9 +179,15 @@ pub fn open_db(path: &Path) -> yorimichi_core::Result<Connection> {
     Ok(conn)
 }
 
+/// Shows a failure in the status bar and records it in the log.
+pub fn report_error(app: &AppHandle, text: String) {
+    crate::applog::error(&text);
+    set_status(app, text);
+}
+
 pub fn set_status(app: &AppHandle, msg: impl Into<String>) {
     let msg = msg.into();
-    *app.state::<AppState>().status.lock().unwrap() = msg.clone();
+    *lock(&app.state::<AppState>().status) = msg.clone();
     let _ = app.emit("status", msg);
 }
 
@@ -157,7 +203,7 @@ pub fn release_importing(app: &AppHandle) {
 /// (size, reclaimable) in bytes from the query connection; zeros when it is unavailable.
 pub fn db_sizes(app: &AppHandle) -> (i64, i64) {
     let st = app.state::<AppState>();
-    let guard = st.query.lock().unwrap();
+    let guard = lock(&st.query);
     match guard.as_ref() {
         Some(conn) => (
             db::file_size_bytes(conn).unwrap_or(0),
@@ -178,14 +224,14 @@ pub fn try_begin(app: &AppHandle) -> bool {
 }
 
 pub fn reset_prune(app: &AppHandle) {
-    *app.state::<AppState>().next_prune_at.lock().unwrap() = None;
+    *lock(&app.state::<AppState>().next_prune_at) = None;
 }
 
 pub fn status_dto(app: &AppHandle) -> StatusDto {
     let st = app.state::<AppState>();
-    let db_path = st.settings.lock().unwrap().resolved_db_path().display().to_string();
-    let status = st.status.lock().unwrap().clone();
-    let min_mb = st.settings.lock().unwrap().auto_vacuum_min_db_mb;
+    let db_path = lock(&st.settings).resolved_db_path().display().to_string();
+    let status = lock(&st.status).clone();
+    let min_mb = lock(&st.settings).auto_vacuum_min_db_mb;
     let (db_size_bytes, reclaimable_bytes) = db_sizes(app);
     StatusDto {
         status,
@@ -209,16 +255,16 @@ pub fn update_title(app: &AppHandle) {
 /// (Re)opens the query connections (the main one and the one for photo lookups) from the current settings.
 pub fn reopen_query_db(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
-    let path = st.settings.lock().unwrap().resolved_db_path();
+    let path = lock(&st.settings).resolved_db_path();
     match open_db(&path).and_then(|query| Ok((query, open_db(&path)?))) {
         Ok((query, photo_query)) => {
-            *st.query.lock().unwrap() = Some(query);
-            *st.photo_query.lock().unwrap() = Some(photo_query);
+            *lock(&st.query) = Some(query);
+            *lock(&st.photo_query) = Some(photo_query);
             Ok(())
         }
         Err(e) => {
-            *st.query.lock().unwrap() = None;
-            *st.photo_query.lock().unwrap() = None;
+            *lock(&st.query) = None;
+            *lock(&st.photo_query) = None;
             Err(user_message(&e))
         }
     }
@@ -243,7 +289,7 @@ pub(crate) fn native_theme(t: ThemeSetting) -> Option<Theme> {
 /// Applies `settings.theme` to the native window chrome (main + settings) and the menu checks.
 pub fn apply_theme(app: &AppHandle) {
     let st = app.state::<AppState>();
-    let theme = st.settings.lock().unwrap().theme;
+    let theme = lock(&st.settings).theme;
     let native = native_theme(theme);
     // The app-wide call also themes the menu bar; the per-window calls cover the windows that exist now.
     app.set_theme(native);
@@ -254,7 +300,7 @@ pub fn apply_theme(app: &AppHandle) {
     }
     // set_checked waits for the main thread, which may itself be waiting for this lock in a
     // menu handler, so let go of the lock first.
-    let items = st.theme_items.lock().unwrap().clone();
+    let items = lock(&st.theme_items).clone();
     for (t, item) in &items {
         let _ = item.set_checked(*t == theme);
     }
@@ -262,18 +308,17 @@ pub fn apply_theme(app: &AppHandle) {
 
 /// Window-menu choice: saves immediately, applies it and tells every window.
 pub fn choose_theme(app: &AppHandle, theme: ThemeSetting) {
-    let st = app.state::<AppState>();
-    let (snapshot, saved) = {
-        let mut s = st.settings.lock().unwrap();
-        s.theme = theme;
-        let saved = s.save();
-        (s.clone(), saved)
-    };
-    apply_theme(app);
-    if let Err(e) = saved {
-        set_status(app, format!("設定を保存できません: {e}"));
+    match update_settings(app, |s| s.theme = theme) {
+        Ok(saved) => {
+            apply_theme(app);
+            let _ = app.emit("settings-changed", saved);
+        }
+        Err(e) => {
+            // Put the menu checks back on the theme still in use.
+            apply_theme(app);
+            set_status(app, format!("設定を保存できません: {e}"));
+        }
     }
-    let _ = app.emit("settings-changed", snapshot);
 }
 
 /// Shows (or creates) the settings window.
@@ -311,7 +356,7 @@ pub async fn run_import(app: AppHandle, automatic: bool) {
         return;
     }
     let (folders, db_path, noise, retention, photo_folders) = {
-        let s = app.state::<AppState>().settings.lock().unwrap().clone();
+        let s = lock(&app.state::<AppState>().settings).clone();
         (
             s.resolved_log_folders(),
             s.resolved_db_path(),
@@ -321,12 +366,7 @@ pub async fn run_import(app: AppHandle, automatic: bool) {
         )
     };
     let do_scan = !photo_folders.is_empty() && photos::scan_due(&app, automatic);
-    let do_prune = app
-        .state::<AppState>()
-        .next_prune_at
-        .lock()
-        .unwrap()
-        .is_none_or(|t| Instant::now() >= t);
+    let do_prune = lock(&app.state::<AppState>().next_prune_at).is_none_or(|t| Instant::now() >= t);
 
     let app2 = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || -> Result<(bool, PhotosChanged), String> {
@@ -363,12 +403,12 @@ pub async fn run_import(app: AppHandle, automatic: bool) {
         Ok((changed, pc)) => {
             photo_changes = pc;
             if do_prune {
-                *app.state::<AppState>().next_prune_at.lock().unwrap() = Some(Instant::now() + PRUNE_INTERVAL);
+                *lock(&app.state::<AppState>().next_prune_at) = Some(Instant::now() + PRUNE_INTERVAL);
             }
             changed
         }
         Err(msg) => {
-            set_status(&app, format!("取り込みエラー: {msg}"));
+            report_error(&app, format!("取り込みエラー: {msg}"));
             true
         }
     };
@@ -383,7 +423,7 @@ pub async fn reimport_all(app: AppHandle) {
         return;
     }
     reset_prune(&app);
-    let db_path = app.state::<AppState>().settings.lock().unwrap().resolved_db_path();
+    let db_path = lock(&app.state::<AppState>().settings).resolved_db_path();
     let r = tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
         let conn = open_db(&db_path).map_err(|e| user_message(&e))?;
         let svc = ImportService::new(&conn);
@@ -394,7 +434,7 @@ pub async fn reimport_all(app: AppHandle) {
     .await;
     match flatten_join(r) {
         Ok(()) => run_import(app, false).await,
-        Err(msg) => set_status(&app, format!("取り込みエラー: {msg}")),
+        Err(msg) => report_error(&app, format!("取り込みエラー: {msg}")),
     }
 }
 
@@ -402,7 +442,7 @@ pub async fn vacuum(app: AppHandle) {
     if !try_begin(&app) {
         return;
     }
-    let db_path = app.state::<AppState>().settings.lock().unwrap().resolved_db_path();
+    let db_path = lock(&app.state::<AppState>().settings).resolved_db_path();
     set_status(&app, "DB 最適化中 (VACUUM)…");
     let r = tauri::async_runtime::spawn_blocking(move || -> Result<(i64, i64), String> {
         let conn = open_db(&db_path).map_err(|e| user_message(&e))?;
@@ -414,7 +454,7 @@ pub async fn vacuum(app: AppHandle) {
     .await;
     match flatten_join(r) {
         Ok((b, a)) => set_status(&app, format!("DB 最適化完了: {} MB → {} MB", b / 1024 / 1024, a / 1024 / 1024)),
-        Err(msg) => set_status(&app, format!("DB 最適化エラー: {msg}")),
+        Err(msg) => report_error(&app, format!("DB 最適化エラー: {msg}")),
     }
     set_importing(&app, false);
 }
@@ -432,7 +472,7 @@ pub fn export_start_dir(s: &Settings) -> std::path::PathBuf {
 /// Asks where to save an HTML export (the dialog opens in [`export_start_dir`]) and remembers the
 /// chosen folder as `last_viewer_export_folder`. `None` when the dialog was cancelled.
 pub async fn pick_html_save_path(app: &AppHandle, title: &'static str, file_name: String) -> Option<std::path::PathBuf> {
-    let start_dir = export_start_dir(&app.state::<AppState>().settings.lock().unwrap());
+    let start_dir = export_start_dir(&lock(&app.state::<AppState>().settings));
     let app_dlg = app.clone();
     let picked = tauri::async_runtime::spawn_blocking(move || {
         let mut b = app_dlg
@@ -451,16 +491,14 @@ pub async fn pick_html_save_path(app: &AppHandle, title: &'static str, file_name
     .flatten();
     let path = picked.and_then(|p| p.into_path().ok())?;
     if let Some(folder) = path.parent() {
-        let st = app.state::<AppState>();
-        let mut s = st.settings.lock().unwrap();
-        s.last_viewer_export_folder = Some(folder.display().to_string());
-        let _ = s.save();
+        let folder = folder.display().to_string();
+        let _ = update_settings(app, |s| s.last_viewer_export_folder = Some(folder));
     }
     Some(path)
 }
 
 pub async fn export_viewer(app: AppHandle) {
-    let db_path = app.state::<AppState>().settings.lock().unwrap().resolved_db_path();
+    let db_path = lock(&app.state::<AppState>().settings).resolved_db_path();
     let Some(path) = pick_html_save_path(&app, "閲覧用 HTML を書き出す", "yorimichi-viewer.html".to_string()).await else {
         return;
     };
@@ -472,7 +510,7 @@ pub async fn export_viewer(app: AppHandle) {
     .await;
     match flatten_join(r) {
         Ok(()) => set_status(&app, format!("閲覧用 HTML を書き出しました: {}", path.display())),
-        Err(msg) => set_status(&app, format!("閲覧用 HTML の書き出しエラー: {msg}")),
+        Err(msg) => report_error(&app, format!("閲覧用 HTML の書き出しエラー: {msg}")),
     }
 }
 
@@ -480,7 +518,7 @@ pub async fn export_viewer(app: AppHandle) {
 pub fn restart_timer(app: &AppHandle) {
     let st = app.state::<AppState>();
     let generation = st.timer_generation.fetch_add(1, Ordering::SeqCst) + 1;
-    let minutes = st.settings.lock().unwrap().auto_import_interval_minutes;
+    let minutes = lock(&st.settings).auto_import_interval_minutes;
     if minutes <= 0 {
         return;
     }

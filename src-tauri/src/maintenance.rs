@@ -9,7 +9,7 @@ use chrono::{Local, NaiveDateTime};
 use tauri::{AppHandle, Emitter, Manager};
 use yorimichi_core::data::db::{self, TS_FORMAT};
 
-use crate::app::{self, AppState};
+use crate::app::{self, AppState, lock};
 use crate::errors::user_message;
 use crate::idle;
 
@@ -84,7 +84,7 @@ pub fn start(app: &AppHandle) {
                 continue;
             }
             let (auto_vacuum, min_mb, last, interval) = {
-                let s = app.state::<AppState>().settings.lock().unwrap().clone();
+                let s = lock(&app.state::<AppState>().settings).clone();
                 (s.auto_vacuum, s.auto_vacuum_min_db_mb, s.last_backup_at, s.backup_interval_days)
             };
             let (size, reclaimable) = app::db_sizes(&app);
@@ -102,7 +102,7 @@ pub async fn backup_now(app: AppHandle, automatic: bool) {
         return;
     }
     let (db_path, folder, keep) = {
-        let s = app.state::<AppState>().settings.lock().unwrap().clone();
+        let s = lock(&app.state::<AppState>().settings).clone();
         (s.resolved_db_path(), s.resolved_backup_folder(), s.backup_keep_count.max(1) as usize)
     };
     if !automatic {
@@ -120,17 +120,13 @@ pub async fn backup_now(app: AppHandle, automatic: bool) {
     .await;
     match app::flatten_join(r) {
         Ok(path) => {
-            let saved = {
-                let st = app.state::<AppState>();
-                let mut s = st.settings.lock().unwrap();
-                s.last_backup_at = Some(Local::now().format(TS_FORMAT).to_string());
-                let _ = s.save();
-                s.clone()
-            };
-            let _ = app.emit("settings-changed", saved);
+            let at = Local::now().format(TS_FORMAT).to_string();
+            if let Ok(saved) = app::update_settings(&app, |s| s.last_backup_at = Some(at)) {
+                let _ = app.emit("settings-changed", saved);
+            }
             app::set_status(&app, format!("バックアップしました: {path}"));
         }
-        Err(msg) => app::set_status(&app, format!("バックアップエラー: {msg}")),
+        Err(msg) => app::report_error(&app, format!("バックアップエラー: {msg}")),
     }
     app::release_importing(&app);
 }

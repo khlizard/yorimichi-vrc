@@ -9,7 +9,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use velopack::sources::{FileSource, HttpSource};
 use velopack::{UpdateCheck, UpdateManager};
 
-use crate::app::{self, AppState};
+use crate::app::{self, AppState, lock};
 
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(30);
 const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 3600);
@@ -63,7 +63,7 @@ pub fn start(app: &AppHandle) {
         tokio::time::sleep(FIRST_CHECK_DELAY).await;
         loop {
             // Ask about a downloaded update once; do not ask again while it waits for a restart.
-            let waiting = app.state::<AppState>().pending_update.lock().unwrap().is_some();
+            let waiting = lock(&app.state::<AppState>().pending_update).is_some();
             if !waiting {
                 if let CheckResult::Ready { version } = check(app.clone()).await {
                     let _ = app.emit("update-ready", UpdateReady { version });
@@ -77,10 +77,10 @@ pub fn start(app: &AppHandle) {
 /// Looks for a newer version and downloads it. An update already downloaded is reported as
 /// `Ready` without checking again.
 pub async fn check(app: AppHandle) -> CheckResult {
-    if let Some(info) = app.state::<AppState>().pending_update.lock().unwrap().as_ref() {
+    if let Some(info) = lock(&app.state::<AppState>().pending_update).as_ref() {
         return CheckResult::Ready { version: info.TargetFullRelease.Version.to_string() };
     }
-    let feed = effective_feed(&app.state::<AppState>().settings.lock().unwrap().update_feed);
+    let feed = effective_feed(&lock(&app.state::<AppState>().settings).update_feed);
 
     let r = tauri::async_runtime::spawn_blocking(move || -> Result<CheckResult, String> {
         let Ok(manager) = make_manager(&feed) else {
@@ -91,7 +91,7 @@ pub async fn check(app: AppHandle) -> CheckResult {
                 let version = info.TargetFullRelease.Version.to_string();
                 app::set_status(&app, format!("更新をダウンロード中: {version}"));
                 manager.download_updates(&info, None).map_err(|e| e.to_string())?;
-                *app.state::<AppState>().pending_update.lock().unwrap() = Some(*info);
+                *lock(&app.state::<AppState>().pending_update) = Some(*info);
                 app::set_status(&app, format!("更新をダウンロードしました: {version}"));
                 Ok(CheckResult::Ready { version })
             }
@@ -99,19 +99,24 @@ pub async fn check(app: AppHandle) -> CheckResult {
         }
     })
     .await;
-    app::flatten_join(r).unwrap_or_else(|message| CheckResult::Failed { message })
+    app::flatten_join(r).unwrap_or_else(|message| {
+        crate::applog::error(&format!("update check: {message}"));
+        CheckResult::Failed { message }
+    })
 }
 
 /// Applies the downloaded update and restarts; on success the process exits and this does not return.
 pub fn apply(app: &AppHandle) -> Result<(), String> {
     let st = app.state::<AppState>();
-    let info = st.pending_update.lock().unwrap().clone().ok_or_else(|| "ダウンロード済みの更新がありません。".to_string())?;
-    let feed = effective_feed(&st.settings.lock().unwrap().update_feed);
+    let info = lock(&st.pending_update).clone().ok_or_else(|| "ダウンロード済みの更新がありません。".to_string())?;
+    let feed = effective_feed(&lock(&st.settings).update_feed);
     let manager = make_manager(&feed).map_err(|e| e.to_string())?;
     st.exit_requested.store(true, Ordering::SeqCst);
     // The Velopack call exits the process itself, bypassing RunEvent::Exit, so close the DB first.
     crate::close_query_db(app);
+    crate::applog::info(&format!("apply update {}", info.TargetFullRelease.Version));
     if let Err(e) = manager.apply_updates_and_restart(&info) {
+        crate::applog::error(&format!("apply update: {e}"));
         st.exit_requested.store(false, Ordering::SeqCst);
         let _ = app::reopen_query_db(app);
         return Err(e.to_string());

@@ -14,7 +14,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use yorimichi_core::data::photo_query::{PhotoFileRef, PhotoService};
 use yorimichi_core::photos::{is_online_only, make_thumbnail, relink_visits, scan_folders};
 
-use crate::app::{set_status, AppState};
+use crate::app::{lock, report_error, set_status, AppState};
 use crate::shell_thumb::shell_thumbnail_jpeg;
 
 pub const SCAN_INTERVAL: Duration = Duration::from_secs(300);
@@ -57,13 +57,13 @@ pub fn scan_step(app: &AppHandle, conn: &Connection, folders: &[PathBuf], do_sca
                     set_status(app, format!("写真: {} 件追加 / {} 件更新", s.added, s.updated));
                 }
             }
-            Err(e) => set_status(app, format!("写真の読み込みエラー: {e}")),
+            Err(e) => report_error(app, format!("写真の読み込みエラー: {e}")),
         }
-        *app.state::<AppState>().next_photo_scan_at.lock().unwrap() = Some(Instant::now() + SCAN_INTERVAL);
+        *lock(&app.state::<AppState>().next_photo_scan_at) = Some(Instant::now() + SCAN_INTERVAL);
     } else if visits_changed {
         match relink_visits(conn) {
             Ok(n) => out.relinked = n,
-            Err(e) => set_status(app, format!("写真の読み込みエラー: {e}")),
+            Err(e) => report_error(app, format!("写真の読み込みエラー: {e}")),
         }
     }
     out
@@ -73,7 +73,7 @@ pub fn scan_due(app: &AppHandle, automatic: bool) -> bool {
     if !automatic {
         return true;
     }
-    app.state::<AppState>().next_photo_scan_at.lock().unwrap().is_none_or(|t| Instant::now() >= t)
+    lock(&app.state::<AppState>().next_photo_scan_at).is_none_or(|t| Instant::now() >= t)
 }
 
 pub fn emit_changed(app: &AppHandle, ch: &PhotosChanged) {
@@ -145,7 +145,7 @@ fn ensure_shell_thumb(app: &AppHandle, file: &PhotoFile, cache: &Path) -> Option
         return None;
     }
     let key = file.key();
-    if st.thumb_failed.lock().unwrap().contains(&key) {
+    if lock(&st.thumb_failed).contains(&key) {
         return None;
     }
     let bytes = shell_thumbnail_jpeg(Path::new(&file.path), THUMB_EDGE);
@@ -155,7 +155,7 @@ fn ensure_shell_thumb(app: &AppHandle, file: &PhotoFile, cache: &Path) -> Option
         set_status(app, "オンライン専用の写真のサムネイル取得を停止しました (ファイルのダウンロードが発生したため)");
     }
     let Some(bytes) = bytes else {
-        st.thumb_failed.lock().unwrap().insert(key);
+        lock(&st.thumb_failed).insert(key);
         return None;
     };
     if let Some(dir) = cache.parent() {
@@ -176,7 +176,7 @@ impl From<PhotoFileRef> for PhotoFile {
 
 fn lookup(app: &AppHandle, id: i64) -> Option<PhotoFile> {
     let st = app.state::<AppState>();
-    let guard = st.photo_query.lock().unwrap();
+    let guard = lock(&st.photo_query);
     PhotoService::new(guard.as_ref()?).file_ref(id).ok().flatten().map(PhotoFile::from)
 }
 
@@ -195,7 +195,7 @@ fn ensure_thumb(app: &AppHandle, file: &PhotoFile) -> Option<PathBuf> {
         return None;
     }
     let st = app.state::<AppState>();
-    if st.thumb_failed.lock().unwrap().contains(&key) {
+    if lock(&st.thumb_failed).contains(&key) {
         return None;
     }
     let result = make_thumbnail(Path::new(&file.path), &cache, THUMB_EDGE);
@@ -203,7 +203,7 @@ fn ensure_thumb(app: &AppHandle, file: &PhotoFile) -> Option<PathBuf> {
     if result.is_ok() || cache.is_file() {
         Some(cache)
     } else {
-        st.thumb_failed.lock().unwrap().insert(key);
+        lock(&st.thumb_failed).insert(key);
         None
     }
 }
@@ -218,7 +218,7 @@ pub fn start_pregen(app: &AppHandle) {
         let mut offset = 0;
         while offset < PREGEN_MAX {
             let page = {
-                let guard = st.photo_query.lock().unwrap();
+                let guard = lock(&st.photo_query);
                 let Some(conn) = guard.as_ref() else { return };
                 match PhotoService::new(conn).photo_ids_newest(PREGEN_PAGE, offset) {
                     Ok(p) => p,

@@ -10,7 +10,7 @@ use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
-use crate::app::{self, AppState, StatusDto};
+use crate::app::{self, AppState, StatusDto, lock};
 use crate::settings::Settings;
 use crate::{maintenance, update};
 
@@ -58,7 +58,7 @@ pub async fn vacuum(app: AppHandle) -> CmdResult<()> {
 
 #[tauri::command]
 pub async fn get_settings(state: State<'_, AppState>) -> CmdResult<Settings> {
-    Ok(state.settings.lock().unwrap().clone())
+    Ok(lock(&state.settings).clone())
 }
 
 #[tauri::command]
@@ -68,10 +68,9 @@ pub async fn save_settings(
     settings: Settings,
     start_with_windows: bool,
 ) -> CmdResult<String> {
-    let db_changed;
-    let photos_changed;
-    {
-        let mut cur = state.settings.lock().unwrap();
+    let mut db_changed = false;
+    let mut photos_changed = false;
+    let saved = app::update_settings(&app, |cur| {
         db_changed = cur.db_path != settings.db_path;
         cur.log_folders =
             settings.log_folders.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
@@ -98,9 +97,8 @@ pub async fn save_settings(
         cur.update_feed = settings.update_feed.trim().to_string();
         cur.theme = settings.theme;
         // LastViewerExportFolder and LastBackupAt are owned by the backend; keep the stored values.
-        cur.save()?;
-        let _ = app.emit("settings-changed", cur.clone());
-    }
+    })?;
+    let _ = app.emit("settings-changed", saved);
     if db_changed {
         if let Err(e) = app::reopen_query_db(&app) {
             app::set_status(&app, format!("データベースを開けません: {e}"));
@@ -111,7 +109,7 @@ pub async fn save_settings(
     app::reset_prune(&app);
     app::restart_timer(&app);
     if photos_changed {
-        *state.next_photo_scan_at.lock().unwrap() = None;
+        *lock(&state.next_photo_scan_at) = None;
         tauri::async_runtime::spawn(app::run_import(app.clone(), false));
     }
 
@@ -152,14 +150,11 @@ pub async fn pick_folder(app: AppHandle, title: Option<String>) -> CmdResult<Opt
 }
 
 #[tauri::command]
-pub async fn answer_tray_choice(app: AppHandle, state: State<'_, AppState>, stay: bool) -> CmdResult<()> {
-    let saved = {
-        let mut s = state.settings.lock().unwrap();
+pub async fn answer_tray_choice(app: AppHandle, stay: bool) -> CmdResult<()> {
+    let saved = app::update_settings(&app, |s| {
         s.minimize_to_tray = stay;
         s.tray_choice_made = true;
-        s.save()?;
-        s.clone()
-    };
+    })?;
     let _ = app.emit("settings-changed", saved);
     if stay {
         if let Some(w) = app.get_webview_window("main") {

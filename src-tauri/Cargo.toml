@@ -9,7 +9,7 @@ rust-version.workspace = true
 
 [lib]
 name = "yorimichi_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [[bin]]
 name = "yorimichi"
@@ -32,7 +32,7 @@ chrono = "0.4"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 arboard = "3"
 dirs = "6"
-tokio = { version = "1", features = ["time", "sync"] }
+tokio = { version = "1", features = ["time", "sync", "rt-multi-thread"] }
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -42,6 +42,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_SystemInformation",
   "Win32_System_Threading",
   "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
 ] }
 
 [target.'cfg(windows)'.dependencies.windows]

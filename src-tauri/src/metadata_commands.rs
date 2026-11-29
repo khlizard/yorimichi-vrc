@@ -12,7 +12,7 @@ use yorimichi_core::data::metadata::{MetaMode, MetaPlan, MetaStatus, MetaTarget,
 use yorimichi_core::data::metadata_run::{run_plan, MetaProgress, MetaRunSummary, RunHooks, RunOptions, ServiceSteps};
 use yorimichi_core::photos::cloud;
 
-use crate::app::{self, AppState};
+use crate::app::{self, AppState, lock};
 use crate::commands::CmdResult;
 use crate::errors::{photo_message, user_message};
 use crate::photos::{self, PhotosChanged};
@@ -56,7 +56,7 @@ fn service(conn: &rusqlite::Connection) -> MetadataService<'_> {
 }
 
 fn db_path(state: &AppState) -> std::path::PathBuf {
-    state.settings.lock().unwrap().resolved_db_path()
+    lock(&state.settings).resolved_db_path()
 }
 
 #[tauri::command]
@@ -67,7 +67,7 @@ pub async fn metadata_plan(app: AppHandle, state: State<'_, AppState>, target: M
     }
     let db_path = db_path(&state);
     const CHECKING: &str = "対象を確認中…";
-    let previous = state.status.lock().unwrap().clone();
+    let previous = lock(&state.status).clone();
     app::set_status(&app, CHECKING);
     let r = tauri::async_runtime::spawn_blocking(move || -> Result<MetaPlan, String> {
         let conn = app::open_db(&db_path).map_err(|e| user_message(&e))?;
@@ -77,7 +77,7 @@ pub async fn metadata_plan(app: AppHandle, state: State<'_, AppState>, target: M
     })
     .await;
     // Put the earlier status back, unless something else reported in the meantime.
-    if *state.status.lock().unwrap() == CHECKING {
+    if *lock(&state.status) == CHECKING {
         app::set_status(&app, previous);
     }
     app::flatten_join(r)
@@ -127,7 +127,7 @@ pub async fn metadata_run(
             Ok(sum)
         }
         Err(msg) => {
-            app::set_status(&app, format!("メタデータのエラー: {msg}"));
+            app::report_error(&app, format!("メタデータのエラー: {msg}"));
             Err(msg)
         }
     }

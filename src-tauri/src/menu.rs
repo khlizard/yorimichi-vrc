@@ -4,7 +4,7 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::app::{self, AppState};
+use crate::app::{self, AppState, lock};
 use crate::settings::ThemeSetting;
 use crate::maintenance;
 
@@ -74,7 +74,7 @@ pub(crate) fn build_window_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wr
         MenuItem::with_id(app, ID_MENU_METADATA, "書き込めるすべての写真にメタデータを書き込む…", true, None::<&str>)?;
     let file =
         Submenu::with_items(app, "ファイル(&F)", true, &[&import, &sep0, &export, &backup, &metadata, &sep1, &settings, &sep2, &exit])?;
-    let current = app.state::<AppState>().settings.lock().unwrap().theme;
+    let current = lock(&app.state::<AppState>().settings).theme;
     let check = |id: &str, text: &str, t: ThemeSetting| CheckMenuItem::with_id(app, id, text, true, current == t, None::<&str>);
     let theme_items = vec![
         (ThemeSetting::Auto, check(ID_MENU_THEME_AUTO, "自動", ThemeSetting::Auto)?),
@@ -85,7 +85,7 @@ pub(crate) fn build_window_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wr
     let sep_view = PredefinedMenuItem::separator(app)?;
     let period = MenuItem::with_id(app, ID_MENU_PERIOD, "期間で絞り込む…", true, None::<&str>)?;
     let view = Submenu::with_items(app, "表示(&V)", true, &[&theme_menu, &sep_view, &period])?;
-    *app.state::<AppState>().theme_items.lock().unwrap() = theme_items;
+    *lock(&app.state::<AppState>().theme_items) = theme_items;
     let about = MenuItem::with_id(app, ID_MENU_ABOUT, "Yorimichi について(&A)…", true, None::<&str>)?;
     let help = Submenu::with_items(app, "ヘルプ(&H)", true, &[&about])?;
     Menu::with_items(app, &[&file, &view, &help])

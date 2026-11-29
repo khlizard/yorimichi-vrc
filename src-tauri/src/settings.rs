@@ -155,8 +155,7 @@ impl Settings {
     }
 
     /// Loads the settings file, creating it with first-run defaults when it does not exist.
-    /// The second value is a message for the user when an existing file could not be read.
-    pub fn load_or_create() -> (Settings, Option<String>) {
+    pub fn load_or_create() -> Loaded {
         let config = std::fs::read_to_string(resolve(DEFAULT_LOG_FOLDER).join("config.json")).ok();
         let photo_folder = first_run_photo_folder(config.as_deref(), dirs::picture_dir());
         load_or_create_at(&settings_path(), photo_folder)
@@ -181,44 +180,91 @@ fn first_run_photo_folder(vrchat_config: Option<&str>, pictures: Option<PathBuf>
         .unwrap_or_else(|| DEFAULT_PHOTO_FOLDER.into())
 }
 
-fn load_or_create_at(path: &Path, first_run_photo_folder: String) -> (Settings, Option<String>) {
+/// What [`Settings::load_or_create`] found.
+pub struct Loaded {
+    pub settings: Settings,
+    /// For the user, when an existing file could not be used.
+    pub warning: Option<String>,
+    /// False when the file exists but could not be read: saving would replace it with defaults.
+    pub writable: bool,
+}
+
+fn load_or_create_at(path: &Path, first_run_photo_folder: String) -> Loaded {
+    let defaults = || Settings { log_folders: vec![DEFAULT_LOG_FOLDER.into()], ..Settings::default() };
     if !path.exists() {
-        let s = Settings {
-            log_folders: vec![DEFAULT_LOG_FOLDER.into()],
-            photo_folders: vec![first_run_photo_folder],
-            ..Settings::default()
-        };
+        let s = Settings { photo_folders: vec![first_run_photo_folder], ..defaults() };
         let _ = write_file(path, &s);
-        return (s, None);
+        return Loaded { settings: s, warning: None, writable: true };
     }
-    let read = std::fs::read_to_string(path)
-        .map_err(|e| e.to_string())
-        .and_then(|t| serde_json::from_str::<Settings>(&t).map_err(|e| e.to_string()));
-    match read {
-        Ok(s) => (s, None),
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
         Err(e) => {
-            // Keep what the user had: the next save would otherwise replace it with defaults.
-            let backup = path.with_extension("json.bak");
-            let kept = std::fs::copy(path, &backup).is_ok();
-            let mut msg = format!("設定ファイルを読めなかったため、既定の設定で起動しました。\n{}\n\n原因: {e}", path.display());
+            // Locked or no access: the file itself may be fine, so leave it alone.
+            let msg = format!(
+                "設定ファイルを読めなかったため、既定の設定で起動しました。この起動中は設定を保存しません。\n{}\n\n原因: {e}",
+                path.display()
+            );
+            return Loaded { settings: defaults(), warning: Some(msg), writable: false };
+        }
+    };
+    // Notepad and some editors put a byte-order mark in front, which serde_json rejects.
+    match serde_json::from_str::<Settings>(text.strip_prefix('\u{feff}').unwrap_or(&text)) {
+        Ok(s) => Loaded { settings: s, warning: None, writable: true },
+        Err(e) => {
+            // Keep what the user had: the next save replaces the file with the defaults.
+            let backup = bad_copy_path(path, chrono::Local::now().naive_local());
+            let kept = std::fs::write(&backup, &text).is_ok();
+            let mut msg = format!("設定ファイルの中身が正しくないため、既定の設定で起動しました。\n{}\n\n原因: {e}", path.display());
             if kept {
                 msg.push_str(&format!("\n\n元のファイルは次の名前で残してあります。\n{}", backup.display()));
             }
-            let s = Settings { log_folders: vec![DEFAULT_LOG_FOLDER.into()], ..Settings::default() };
-            (s, Some(msg))
+            Loaded { settings: defaults(), warning: Some(msg), writable: true }
         }
     }
 }
 
-/// Writes to a temporary file and renames it over the target, so a crash cannot leave half a file.
+/// `yorimichi.settings.<date-time>.bad.json` next to the file, numbered if that name is taken,
+/// so a second broken start does not overwrite the first copy.
+fn bad_copy_path(path: &Path, at: chrono::NaiveDateTime) -> PathBuf {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("settings");
+    let stamp = at.format("%Y%m%d-%H%M%S");
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let mut candidate = dir.join(format!("{stem}.{stamp}.bad.json"));
+    let mut n = 2;
+    while candidate.exists() {
+        candidate = dir.join(format!("{stem}.{stamp}-{n}.bad.json"));
+        n += 1;
+    }
+    candidate
+}
+
+/// Writes to a temporary file, flushes it to disk and renames it over the target, so a crash
+/// cannot leave half a file. A rename another process blocks for a moment (antivirus, a sync
+/// client) is retried, and as a last resort the file is written in place.
 fn write_file(path: &Path, s: &Settings) -> std::io::Result<()> {
+    use std::io::Write;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let json = serde_json::to_string_pretty(s).map_err(std::io::Error::other)?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(&tmp, path)
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(json.as_bytes())?;
+        f.sync_all()?;
+    }
+    for wait_ms in [20, 50, 100, 200, 0] {
+        match std::fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            // 5: access denied, 32: sharing violation, 33: lock violation.
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32 | 33)) && wait_ms > 0 => {
+                std::thread::sleep(std::time::Duration::from_millis(wait_ms));
+            }
+            Err(_) => break,
+        }
+    }
+    let _ = std::fs::remove_file(&tmp);
+    std::fs::write(path, json)
 }
 
 #[cfg(test)]
@@ -261,33 +307,82 @@ mod tests {
     fn first_run_creates_the_file_with_the_found_folders() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sub").join("yorimichi.settings.json");
-        let (s, warning) = load_or_create_at(&path, "P:\\Photos".into());
-        assert_eq!(warning, None);
-        assert_eq!(s.photo_folders, ["P:\\Photos"]);
-        assert_eq!(s.log_folders, [DEFAULT_LOG_FOLDER]);
+        let first = load_or_create_at(&path, "P:\\Photos".into());
+        assert_eq!(first.warning, None);
+        assert!(first.writable);
+        assert_eq!(first.settings.photo_folders, ["P:\\Photos"]);
+        assert_eq!(first.settings.log_folders, [DEFAULT_LOG_FOLDER]);
         // The second start reads what the first one wrote (and leaves no temporary file).
-        let (again, warning) = load_or_create_at(&path, "ignored".into());
-        assert_eq!(warning, None);
-        assert_eq!(again.photo_folders, ["P:\\Photos"]);
-        assert!(!path.with_extension("json.tmp").exists());
+        let again = load_or_create_at(&path, "ignored".into());
+        assert_eq!(again.warning, None);
+        assert_eq!(again.settings.photo_folders, ["P:\\Photos"]);
+        let names: Vec<_> = std::fs::read_dir(path.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, ["yorimichi.settings.json"]);
     }
 
     #[test]
-    fn unreadable_file_is_kept_as_bak_and_reported() {
+    fn a_byte_order_mark_is_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("yorimichi.settings.json");
+        std::fs::write(&path, "\u{feff}{\"DbPath\":\"mine.db\"}").unwrap();
+        let loaded = load_or_create_at(&path, "P:\\Photos".into());
+        assert_eq!(loaded.warning, None);
+        assert_eq!(loaded.settings.db_path, "mine.db");
+    }
+
+    #[test]
+    fn broken_file_is_kept_under_a_dated_name_and_reported() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("yorimichi.settings.json");
         let broken = r#"{"DbPath":"mine.db","DayStartHour":-1}"#;
         std::fs::write(&path, broken).unwrap();
-        let (s, warning) = load_or_create_at(&path, "P:\\Photos".into());
-        assert_eq!(s.db_path, "yorimichi.db");
-        assert!(s.photo_folders.is_empty());
-        let warning = warning.expect("the user must be told");
-        assert!(warning.contains("yorimichi.settings.json.bak"), "{warning}");
-        assert_eq!(std::fs::read_to_string(dir.path().join("yorimichi.settings.json.bak")).unwrap(), broken);
-        // A later save replaces the broken file; the copy stays.
-        write_file(&path, &s).unwrap();
+        let loaded = load_or_create_at(&path, "P:\\Photos".into());
+        assert_eq!(loaded.settings.db_path, "yorimichi.db");
+        assert!(loaded.settings.photo_folders.is_empty());
+        assert!(loaded.writable, "the defaults replace a broken file");
+        let warning = loaded.warning.expect("the user must be told");
+        let copies = || -> Vec<PathBuf> {
+            let mut v: Vec<_> = std::fs::read_dir(dir.path())
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .filter(|p| p.to_string_lossy().ends_with(".bad.json"))
+                .collect();
+            v.sort();
+            v
+        };
+        let first = copies();
+        assert_eq!(first.len(), 1);
+        assert!(warning.contains(&first[0].display().to_string()), "{warning}");
+        assert_eq!(std::fs::read_to_string(&first[0]).unwrap(), broken);
+        // A second broken start keeps the first copy.
+        load_or_create_at(&path, "P:\\Photos".into());
+        assert_eq!(copies().len(), 2);
+        // A later save replaces the broken file; the copies stay.
+        write_file(&path, &loaded.settings).unwrap();
         assert!(serde_json::from_str::<Settings>(&std::fs::read_to_string(&path).unwrap()).is_ok());
-        assert_eq!(std::fs::read_to_string(dir.path().join("yorimichi.settings.json.bak")).unwrap(), broken);
+        assert_eq!(std::fs::read_to_string(&first[0]).unwrap(), broken);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_saved_over() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder in place of the file: it exists, but reading it fails.
+        let path = dir.path().join("yorimichi.settings.json");
+        std::fs::create_dir(&path).unwrap();
+        let loaded = load_or_create_at(&path, "P:\\Photos".into());
+        assert!(!loaded.writable);
+        assert!(loaded.warning.expect("the user must be told").contains("保存しません"));
+    }
+
+    #[test]
+    fn bad_copy_names_are_numbered_when_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("yorimichi.settings.json");
+        let at = chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap().and_hms_opt(12, 34, 56).unwrap();
+        let first = bad_copy_path(&path, at);
+        assert_eq!(first.file_name().unwrap(), "yorimichi.settings.20261129-123456.bad.json");
+        std::fs::write(&first, "").unwrap();
+        assert_eq!(bad_copy_path(&path, at).file_name().unwrap(), "yorimichi.settings.20261129-123456-2.bad.json");
     }
 
     #[test]

@@ -1,4 +1,5 @@
 mod app;
+mod applog;
 mod commands;
 mod idle;
 mod errors;
@@ -21,9 +22,12 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt as _};
 
 use app::AppState;
 use settings::Settings;
+use crate::app::lock;
 
 pub fn run() {
-    tauri::Builder::default()
+    applog::install_panic_hook();
+    applog::info(&format!("start {}", env!("CARGO_PKG_VERSION")));
+    let built = tauri::Builder::default()
         .register_asynchronous_uri_scheme_protocol("vrcphoto", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -46,7 +50,7 @@ pub fn run() {
                     return;
                 }
                 let (minimize, choice_made) = {
-                    let s = st.settings.lock().unwrap();
+                    let s = lock(&st.settings);
                     (s.minimize_to_tray, s.tray_choice_made)
                 };
                 api.prevent_close();
@@ -142,15 +146,17 @@ pub fn run() {
         ])
         .setup(|tauri_app| {
             let handle = tauri_app.handle().clone();
-            let (settings, settings_warning) = Settings::load_or_create();
-            tauri_app.manage(AppState::new(settings));
-            if let Some(msg) = settings_warning {
+            let loaded = Settings::load_or_create();
+            tauri_app.manage(AppState::new(loaded.settings, loaded.writable));
+            if let Some(msg) = loaded.warning {
+                applog::error(&format!("settings: {msg}"));
                 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
                 handle.dialog().message(msg).title("Yorimichi").kind(MessageDialogKind::Warning).show(|_| {});
             }
 
             // Opening also runs the one-time data fixes (db::ensure_created).
             if let Err(e) = app::reopen_query_db(&handle) {
+                applog::error(&format!("database: {e}"));
                 app::set_status(&handle, format!("データベースを開けません: {e}"));
             }
             app::update_title(&handle);
@@ -190,13 +196,20 @@ pub fn run() {
             photos::start_pregen_delayed(&handle);
             Ok(())
         })
-        .build(tauri::generate_context!())
-        .expect("error while building Yorimichi")
-        .run(|app, event| {
-            if let RunEvent::Exit = event {
-                close_query_db(app);
-            }
-        });
+        .build(tauri::generate_context!());
+    let app = match built {
+        Ok(app) => app,
+        // The main window is made in setup, so a missing WebView2 runtime ends up here too.
+        Err(e) => applog::fatal(&format!(
+            "Yorimichi を起動できませんでした。\n\n{e}\n\nMicrosoft Edge WebView2 ランタイムが入っているか確かめてください。"
+        )),
+    };
+    app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            close_query_db(app);
+            applog::info("exit");
+        }
+    });
 }
 
 /// `app.exit` ends the process without dropping managed state, so close the query
@@ -204,15 +217,15 @@ pub fn run() {
 pub(crate) fn close_query_db(app: &AppHandle) {
     let st = app.state::<AppState>();
     // The photo-lookup connection goes first, so the main one is the last open here.
-    drop(st.photo_query.lock().unwrap().take());
-    let Some(conn) = st.query.lock().unwrap().take() else {
+    drop(lock(&st.photo_query).take());
+    let Some(conn) = lock(&st.query).take() else {
         return;
     };
     // While an import holds the write lock the checkpoint would wait out the busy timeout.
     if !st.importing.load(Ordering::SeqCst) {
         use yorimichi_core::data::db;
-        let min_mb = st.settings.lock().unwrap().auto_vacuum_min_db_mb;
-        let auto = st.settings.lock().unwrap().auto_vacuum;
+        let min_mb = lock(&st.settings).auto_vacuum_min_db_mb;
+        let auto = lock(&st.settings).auto_vacuum;
         if auto {
             let size = db::file_size_bytes(&conn).unwrap_or(0);
             let reclaimable = db::reclaimable_bytes(&conn).unwrap_or(0);

@@ -9,7 +9,7 @@ use yorimichi_core::data::library_dtos::*;
 use yorimichi_core::data::photo_query::PhotoRow;
 use yorimichi_core::export::story::{self, ExportSummary, StoryOptions};
 
-use crate::app::{self, AppState};
+use crate::app::{self, AppState, lock};
 use crate::commands::{parse_date, CmdResult};
 use crate::errors::user_message;
 
@@ -29,7 +29,7 @@ fn require_date(s: &str) -> CmdResult<NaiveDate> {
 }
 
 fn day_start_hour(state: &AppState) -> u32 {
-    state.settings.lock().unwrap().day_start_hour
+    lock(&state.settings).day_start_hour
 }
 
 // ---- Tags / players ----
@@ -82,7 +82,7 @@ pub async fn player_marks(state: State<'_, AppState>, player_ids: Vec<i64>) -> C
 #[tauri::command]
 pub async fn visit_player_badges(state: State<'_, AppState>, visit_id: i64) -> CmdResult<Vec<PlayerBadge>> {
     let (reunion_days, show_first_met) = {
-        let s = state.settings.lock().unwrap();
+        let s = lock(&state.settings);
         (s.reunion_days, s.show_first_met)
     };
     with_library(&state, |l| l.visit_player_badges(visit_id, reunion_days, show_first_met))
@@ -117,7 +117,7 @@ pub async fn set_world_note(
 pub async fn timeline_day(state: State<'_, AppState>, day: String) -> CmdResult<TimelineDay> {
     let day = require_date(&day)?;
     let (hour, reunion, first) = {
-        let s = state.settings.lock().unwrap();
+        let s = lock(&state.settings);
         (s.day_start_hour, s.reunion_days, s.show_first_met)
     };
     with_library(&state, |l| l.timeline_day(day, hour, reunion, first))
@@ -270,7 +270,7 @@ enum StoryTarget {
 
 async fn export_story(app: AppHandle, target: StoryTarget, file_name: String, include_players: bool) {
     let (db_path, hour) = {
-        let s = app.state::<AppState>().settings.lock().unwrap().clone();
+        let s = lock(&app.state::<AppState>().settings).clone();
         (s.resolved_db_path(), s.day_start_hour)
     };
     let Some(path) = app::pick_html_save_path(&app, "HTML を書き出す", file_name).await else {
@@ -291,7 +291,7 @@ async fn export_story(app: AppHandle, target: StoryTarget, file_name: String, in
     .await;
     match app::flatten_join(r) {
         Ok(sum) => app::set_status(&app, done_message(&path.display().to_string(), &sum)),
-        Err(msg) => app::set_status(&app, format!("書き出しエラー: {msg}")),
+        Err(msg) => app::report_error(&app, format!("書き出しエラー: {msg}")),
     }
 }
 
