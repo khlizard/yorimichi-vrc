@@ -310,8 +310,10 @@ fn respond(status: StatusCode, content_type: Option<&str>, cache: Option<&str>, 
     b.body(body).unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
+/// An error response. `no-store`, because WebView2 would otherwise keep showing the failure for
+/// that URL (an online-only photo stays broken after it is downloaded).
 fn empty(status: StatusCode) -> Response<Vec<u8>> {
-    respond(status, None, None, Vec::new())
+    respond(status, None, Some("no-store"), Vec::new())
 }
 
 fn content_type_for(path: &str) -> &'static str {
