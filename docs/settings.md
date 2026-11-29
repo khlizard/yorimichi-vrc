@@ -23,7 +23,7 @@
 | `BackupFolder` / `BackupIntervalDays` / `BackupKeepCount` | バックアップの保存先 (既定 `backups`)、間隔 (既定 7 日、`0` で無効)、残す世代数 (既定 3) |
 | `UpdateFeed` | 更新の配布元 (URL またはフォルダ)。空欄 (既定) なら GitHub の最新リリース |
 
-自動起動の設定は、設定ファイルではなく Windows のレジストリ (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) に保存します。
+自動起動の設定は、設定ファイルではなく Windows のレジストリ (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`) に保存します。インストールした版でだけ設定できます (開発中の版から登録すると、開発用の exe を指してしまうため)。
 
 ## ログの取り込み
 

@@ -51,6 +51,11 @@ fn make_manager(feed: &str) -> Result<UpdateManager, velopack::Error> {
     }
 }
 
+/// Whether this process runs from a Velopack install, not a dev run or a copied exe.
+pub fn is_installed() -> bool {
+    make_manager(DEFAULT_FEED).is_ok()
+}
+
 /// Spawns the automatic check loop (call once from setup).
 pub fn start(app: &AppHandle) {
     let app = app.clone();

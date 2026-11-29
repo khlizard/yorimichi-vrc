@@ -118,9 +118,13 @@ pub async fn save_settings(
     let al = app.autolaunch();
     let result = (|| -> Result<(), String> {
         let enabled = al.is_enabled().map_err(|e| e.to_string())?;
-        if start_with_windows {
+        if start_with_windows && !enabled {
+            // A dev build would register its own exe in place of the installed one.
+            if !crate::update::is_installed() {
+                return Err("自動起動は、インストールした版でだけ設定できます".to_string());
+            }
             al.enable().map_err(|e| e.to_string())?;
-        } else if enabled {
+        } else if !start_with_windows && enabled {
             al.disable().map_err(|e| e.to_string())?;
         }
         Ok(())

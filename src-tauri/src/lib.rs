@@ -175,9 +175,10 @@ pub fn run() {
                 app::show_main(&handle);
             }
 
-            // Refresh the registered exe path (move / update) when autostart is enabled.
+            // Refresh the registered exe path (move / update) when autostart is enabled. Only the
+            // installed build does this, so a dev run does not point the entry at its own exe.
             let al = handle.autolaunch();
-            if al.is_enabled().unwrap_or(false) {
+            if update::is_installed() && al.is_enabled().unwrap_or(false) {
                 let _ = al.enable();
             }
 
