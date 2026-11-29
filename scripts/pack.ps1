@@ -14,9 +14,16 @@ $version = $meta.packages | Where-Object { $_.name -eq 'yorimichi' } | Select-Ob
 if (-not $version) { throw 'yorimichi パッケージのバージョンを取得できませんでした' }
 $targetDir = $meta.target_directory
 
+# 版の元は Cargo.toml (workspace.package.version)。tauri.conf.json には書かず、Tauri はそれを使う。
+# package.json だけは手で合わせるので、ずれていたら止める
+$pkgVersion = (Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
+if ($pkgVersion -ne $version) {
+    throw "package.json の版 ($pkgVersion) が Cargo.toml の版 ($version) と違います"
+}
+
 # Velopack は既存と同じか古いバージョンを作り直さないので、先に分かりやすく止める
 if (Test-Path (Join-Path $root "releases\Yorimichi-$version-full.nupkg")) {
-    throw "releases\ に $version が既にあります。Cargo.toml、src-tauri\tauri.conf.json、package.json のバージョンを上げてください"
+    throw "releases\ に $version が既にあります。Cargo.toml と package.json のバージョンを上げてください"
 }
 
 # フロントエンドを埋め込んだ exe をビルド (インストーラーは Tauri ではなく Velopack で作る)
@@ -32,6 +39,19 @@ Copy-Item (Join-Path $targetDir 'release\yorimichi.exe') $stage
 # 含まれるライブラリのライセンスの一覧を、exe と同じフォルダに入れる
 node scripts/licenses.mjs (Join-Path $stage 'THIRD-PARTY-LICENSES.html')
 if ($LASTEXITCODE -ne 0) { throw "ライセンスの一覧の作成に失敗しました (exit $LASTEXITCODE)" }
+
+# 配布するファイルに、この PC のユーザー名入りのパス (C:\Users\<名前>) が残っていないかを確かめる
+foreach ($f in Get-ChildItem $stage -File) {
+    $bytes = [IO.File]::ReadAllBytes($f.FullName)
+    foreach ($enc in [Text.Encoding]::UTF8, [Text.Encoding]::Unicode) {
+        $text = $enc.GetString($bytes)
+        foreach ($needle in "Users\$env:USERNAME\", "Users/$env:USERNAME/") {
+            if ($text.Contains($needle, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "$($f.Name) にユーザー名入りのパスが残っています。scripts/with-target.mjs を通してビルドしたか確かめてください"
+            }
+        }
+    }
+}
 
 vpk pack `
     --packId Yorimichi `

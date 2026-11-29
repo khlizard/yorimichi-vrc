@@ -2,7 +2,7 @@
 
 ## 必要なもの
 
-- [Rust](https://rustup.rs/) 1.88 以降 (MSVC ツールチェーン)
+- [Rust](https://rustup.rs/) (MSVC ツールチェーン)。版は `rust-toolchain.toml` で決めてあり、rustup が合わせます
 - Node.js と [pnpm](https://pnpm.io/)
 - インストーラーを作る場合
   - [Velopack](https://velopack.io/) の `vpk` (`dotnet tool install -g vpk`)
@@ -56,6 +56,7 @@ pwsh scripts/pack.ps1          # releases\ にインストーラーと更新用�
 - `pack.ps1` は exe のビルドから行います。`releases\` に同じバージョンがあると止まります。
 - インストーラーは、アプリを `%LOCALAPPDATA%\Yorimichi` に入れます。
 - 含まれるライブラリのライセンスの一覧 (`THIRD-PARTY-LICENSES.html`) は、`pack.ps1` が作って同梱します。単独で作るには `pnpm third-party` を実行します。`about.toml` に無いライセンスの依存が増えると、作成が止まります。
+- `pack.ps1` は、配布するファイルにこの PC のユーザー名入りのパスが残っていたら止まります。
 - `releases\` は git の管理外です。前の版のパッケージを消さずに残すと、`pack.ps1` が前の版からの差分 (`-delta.nupkg`) も作ります。
 
 ## リリースを出す
@@ -63,11 +64,10 @@ pwsh scripts/pack.ps1          # releases\ にインストーラーと更新用�
 細かい修正はコミットだけしておき、ある程度まとまってから版を上げて出します。使う人が困る不具合の修正は、1 件でもすぐ出します。
 
 1. 前の版からの変更を見る: `git log v<前の版>..main --oneline`。`feat:` と `fix:` のコミットが、リリースノートの材料になります。
-2. バージョンを上げる。書かれている所は次の 4 つです (`git grep -n '<今の版>'` で探せます)。
+2. バージョンを上げる。書かれている所は次の 3 つです (`git grep -n '<今の版>'` で探せます)。`tauri.conf.json` には版を書かず、Tauri は `Cargo.toml` の版を使います。
    - `Cargo.toml` (`[workspace.package]` の `version`)
    - `Cargo.lock` (`yorimichi` と `yorimichi-core` の 2 か所)
-   - `src-tauri/tauri.conf.json`
-   - `package.json`
+   - `package.json` (`pack.ps1` が、`Cargo.toml` と同じかを確かめます)
 3. `chore: バージョンを <版> にする` としてコミットし、`pwsh scripts/pack.ps1` で配布物を作る。
 4. できた `Yorimichi-win-Setup.exe` を、インストール済みのアプリの上から入れ、起動して確かめる。
 5. `main` を push し、版を上げたコミットにタグ `v<版>` を付けて push する。
