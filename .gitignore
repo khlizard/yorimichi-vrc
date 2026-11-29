@@ -14,7 +14,7 @@ yorimichi.db-wal
 yorimichi.db-shm
 
 # VRChat 実ログ（ユーザーIDなどを含む）
-logs/
+/logs/
 
 # ローカル設定
 vrclogger.settings.json
