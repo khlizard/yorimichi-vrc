@@ -4,6 +4,7 @@ import App from "./App";
 import SettingsWindow from "./features/settings/SettingsWindow";
 import "./styles.css";
 import { initTheme } from "./theme";
+import { installBrowserGuards } from "./browserGuards";
 
 async function start() {
   // Dev server only: `?demo` runs the UI on dummy data in a plain browser (for screenshots).
@@ -11,6 +12,7 @@ async function start() {
     await import("./demo/installDemo");
   }
 
+  installBrowserGuards();
   initTheme();
 
   const isSettings = new URLSearchParams(location.search).get("window") === "settings";
