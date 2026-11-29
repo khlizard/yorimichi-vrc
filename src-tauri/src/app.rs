@@ -246,7 +246,10 @@ pub fn apply_theme(app: &AppHandle) {
             let _ = w.set_theme(native);
         }
     }
-    for (t, item) in st.theme_items.lock().unwrap().iter() {
+    // set_checked waits for the main thread, which may itself be waiting for this lock in a
+    // menu handler, so let go of the lock first.
+    let items = st.theme_items.lock().unwrap().clone();
+    for (t, item) in &items {
         let _ = item.set_checked(*t == theme);
     }
 }
