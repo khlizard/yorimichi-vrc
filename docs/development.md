@@ -5,7 +5,7 @@
 - [Rust](https://rustup.rs/) (MSVC ツールチェーン)。版は `rust-toolchain.toml` で決めてあり、rustup が合わせます
 - Node.js と [pnpm](https://pnpm.io/)
 - インストーラーを作る場合
-  - [Velopack](https://velopack.io/) の `vpk` (`dotnet tool install -g vpk`)
+  - [Velopack](https://velopack.io/) の `vpk`。版は、アプリに入る velopack crate (`Cargo.lock`) と同じにします (`dotnet tool install -g vpk --version <crate の版>`)。`pack.ps1` は、違うと止まります
   - `cargo-about` (`cargo install cargo-about --locked --features cli`)
 
 ## コマンド

@@ -1,6 +1,6 @@
 # Yorimichi for VRChat の Velopack パッケージ (Setup.exe と更新用 nupkg) を作成する。
 # 使い方: pwsh scripts/pack.ps1
-# 必要: Rust, Node.js + pnpm, vpk (dotnet tool install -g vpk),
+# 必要: Rust, Node.js + pnpm, vpk (dotnet tool install -g vpk --version <velopack crate の版>),
 #       cargo-about (cargo install cargo-about --locked --features cli)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -19,6 +19,16 @@ $targetDir = $meta.target_directory
 $pkgVersion = (Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
 if ($pkgVersion -ne $version) {
     throw "package.json の版 ($pkgVersion) が Cargo.toml の版 ($version) と違います"
+}
+
+# vpk の版は、アプリに入る velopack crate の版 (Cargo.lock) と揃える
+$lock = Get-Content (Join-Path $root 'Cargo.lock') -Raw
+if ($lock -notmatch '(?m)^name = "velopack"\r?\nversion = "([^"]+)"') { throw 'Cargo.lock に velopack の版が見つかりません' }
+$crateVpk = $Matches[1]
+$vpkHelp = (vpk --help | Out-String)
+if ($vpkHelp -notmatch 'Velopack CLI (\S+)') { throw 'vpk の版を読めませんでした。vpk が入っているか確かめてください' }
+if ($Matches[1] -ne $crateVpk) {
+    throw "vpk の版 ($($Matches[1])) が velopack crate の版 ($crateVpk) と違います。dotnet tool update -g vpk --version $crateVpk で揃えてください"
 }
 
 # Velopack は既存と同じか古いバージョンを作り直さないので、先に分かりやすく止める
